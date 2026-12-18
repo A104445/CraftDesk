@@ -6,6 +6,7 @@ import type {
   Material,
   Project,
   DailyLog,
+  StockMovement,
   MaterialUnit,
   ProjectBillingType,
   ProjectStatus
@@ -31,32 +32,48 @@ export const useCraftStore = defineStore('craft', () => {
   const projects = ref<Project[]>([])
   const dailyLogs = ref<DailyLog[]>([])
   const quotes = ref<QuoteRecord[]>([])
+  const stockMovements = ref<StockMovement[]>([])
   const loading = ref(false)
 
   async function fetchAll() {
     loading.value = true
     try {
-      const [clientsRes, materialsRes, projectsRes, logsRes, quotesRes] = await Promise.all([
-        supabase.from('clients').select('*').order('created_at', { ascending: false }),
-        supabase.from('materials').select('*').order('created_at', { ascending: false }),
-        supabase.from('projects').select('*').order('created_at', { ascending: false }),
-        supabase
-          .from('daily_logs')
-          .select('*, daily_log_materials(*)')
-          .order('log_date', { ascending: false }),
-        supabase
-          .from('quotes')
-          .select('*, quote_items(*)')
-          .order('created_at', { ascending: false })
-      ])
+      const [clientsRes, materialsRes, projectsRes, logsRes, quotesRes, movementsRes] =
+        await Promise.all([
+          supabase.from('clients').select('*').order('created_at', { ascending: false }),
+          supabase.from('materials').select('*').order('created_at', { ascending: false }),
+          supabase.from('projects').select('*').order('created_at', { ascending: false }),
+          supabase
+            .from('daily_logs')
+            .select('*, daily_log_materials(*)')
+            .order('log_date', { ascending: false }),
+          supabase
+            .from('quotes')
+            .select('*, quote_items(*)')
+            .order('created_at', { ascending: false }),
+          supabase
+            .from('stock_movements')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .limit(100)
+        ])
 
-      for (const res of [clientsRes, materialsRes, projectsRes, logsRes, quotesRes]) {
+      for (const res of [clientsRes, materialsRes, projectsRes, logsRes, quotesRes, movementsRes]) {
         if (res.error) console.error('Erro Supabase:', res.error)
       }
 
       if (clientsRes.data) clients.value = clientsRes.data
-      if (materialsRes.data) materials.value = materialsRes.data
+      if (materialsRes.data) {
+        materials.value = materialsRes.data.map((m: any) => ({
+          ...m,
+          cost_price: Number(m.cost_price ?? 0),
+          sale_price: Number(m.sale_price ?? 0),
+          stock_qty: Number(m.stock_qty ?? 0),
+          min_stock_qty: Number(m.min_stock_qty ?? 0)
+        }))
+      }
       if (projectsRes.data) projects.value = projectsRes.data
+      if (movementsRes.data) stockMovements.value = movementsRes.data
 
       if (logsRes.data) {
         dailyLogs.value = logsRes.data.map((row: any) => ({
@@ -128,20 +145,82 @@ export const useCraftStore = defineStore('craft', () => {
     if (data) clients.value.unshift(data)
   }
 
+  async function updateClient(
+    id: string,
+    payload: { name: string; phone?: string | null; address?: string | null; notes?: string | null }
+  ) {
+    const { data, error } = await supabase
+      .from('clients')
+      .update({
+        name: payload.name,
+        phone: payload.phone ?? null,
+        address: payload.address ?? null,
+        notes: payload.notes ?? null
+      })
+      .eq('id', id)
+      .select()
+      .single()
+
+    if (error) throw error
+    if (data) {
+      const idx = clients.value.findIndex(c => c.id === id)
+      if (idx !== -1) clients.value[idx] = data
+    }
+  }
+
+  async function deleteClient(id: string) {
+    const { error } = await supabase.from('clients').delete().eq('id', id)
+    if (error) throw error
+    clients.value = clients.value.filter(c => c.id !== id)
+  }
+
   async function addMaterial(payload: {
     name: string
     unit: MaterialUnit
     cost_price: number
     sale_price: number
+    stock_qty?: number
+    min_stock_qty?: number
   }) {
     const { data, error } = await supabase
       .from('materials')
-      .insert(payload)
+      .insert({
+        name: payload.name,
+        unit: payload.unit,
+        cost_price: payload.cost_price,
+        sale_price: payload.sale_price,
+        stock_qty: payload.stock_qty ?? 0,
+        min_stock_qty: payload.min_stock_qty ?? 0
+      })
       .select()
       .single()
 
     if (error) throw error
-    if (data) materials.value.unshift(data)
+    if (data) {
+      const normalized = {
+        ...data,
+        cost_price: Number(data.cost_price ?? 0),
+        sale_price: Number(data.sale_price ?? 0),
+        stock_qty: Number(data.stock_qty ?? 0),
+        min_stock_qty: Number(data.min_stock_qty ?? 0)
+      }
+      materials.value.unshift(normalized)
+
+      if (normalized.stock_qty > 0) {
+        const { data: mov } = await supabase
+          .from('stock_movements')
+          .insert({
+            material_id: normalized.id,
+            movement_type: 'reposicao',
+            quantity_delta: normalized.stock_qty,
+            unit_cost_snapshot: normalized.cost_price,
+            notes: 'Stock inicial'
+          })
+          .select()
+          .single()
+        if (mov) stockMovements.value.unshift(mov)
+      }
+    }
   }
 
   async function updateMaterial(
@@ -151,11 +230,22 @@ export const useCraftStore = defineStore('craft', () => {
       unit: MaterialUnit
       cost_price: number
       sale_price: number
+      min_stock_qty?: number
     }
   ) {
+    const updateData: Record<string, unknown> = {
+      name: payload.name,
+      unit: payload.unit,
+      cost_price: payload.cost_price,
+      sale_price: payload.sale_price
+    }
+    if (typeof payload.min_stock_qty === 'number') {
+      updateData.min_stock_qty = payload.min_stock_qty
+    }
+
     const { data, error } = await supabase
       .from('materials')
-      .update(payload)
+      .update(updateData)
       .eq('id', id)
       .select()
       .single()
@@ -163,7 +253,15 @@ export const useCraftStore = defineStore('craft', () => {
     if (error) throw error
     if (data) {
       const idx = materials.value.findIndex(m => m.id === id)
-      if (idx !== -1) materials.value[idx] = data
+      if (idx !== -1) {
+        materials.value[idx] = {
+          ...data,
+          cost_price: Number(data.cost_price ?? 0),
+          sale_price: Number(data.sale_price ?? 0),
+          stock_qty: Number(data.stock_qty ?? 0),
+          min_stock_qty: Number(data.min_stock_qty ?? 0)
+        }
+      }
     }
   }
 
@@ -171,6 +269,100 @@ export const useCraftStore = defineStore('craft', () => {
     const { error } = await supabase.from('materials').delete().eq('id', id)
     if (error) throw error
     materials.value = materials.value.filter(m => m.id !== id)
+  }
+
+  async function restockMaterial(payload: {
+    material_id: string
+    quantity: number
+    unit_cost?: number
+    notes?: string
+  }) {
+    const mat = materials.value.find(m => m.id === payload.material_id)
+    if (!mat || payload.quantity <= 0) return
+
+    const newQty = Number(mat.stock_qty || 0) + Number(payload.quantity)
+    const updatePayload: Record<string, unknown> = { stock_qty: newQty }
+    if (typeof payload.unit_cost === 'number' && payload.unit_cost >= 0) {
+      updatePayload.cost_price = payload.unit_cost
+    }
+
+    const { data: updated, error: upErr } = await supabase
+      .from('materials')
+      .update(updatePayload)
+      .eq('id', mat.id)
+      .select()
+      .single()
+    if (upErr) throw upErr
+
+    const { data: mov, error: movErr } = await supabase
+      .from('stock_movements')
+      .insert({
+        material_id: mat.id,
+        movement_type: 'reposicao',
+        quantity_delta: Number(payload.quantity),
+        unit_cost_snapshot: payload.unit_cost ?? Number(mat.cost_price),
+        notes: payload.notes?.trim() || 'Reposição de stock'
+      })
+      .select()
+      .single()
+    if (movErr) throw movErr
+
+    if (updated) {
+      const idx = materials.value.findIndex(m => m.id === mat.id)
+      if (idx !== -1) {
+        materials.value[idx] = {
+          ...updated,
+          cost_price: Number(updated.cost_price ?? 0),
+          sale_price: Number(updated.sale_price ?? 0),
+          stock_qty: Number(updated.stock_qty ?? 0),
+          min_stock_qty: Number(updated.min_stock_qty ?? 0)
+        }
+      }
+    }
+    if (mov) stockMovements.value.unshift(mov)
+  }
+
+  async function setMaterialStock(materialId: string, newQty: number, notes?: string) {
+    const mat = materials.value.find(m => m.id === materialId)
+    if (!mat) return
+    const safeQty = Math.max(0, Number(newQty))
+    const delta = safeQty - Number(mat.stock_qty || 0)
+
+    const { data: updated, error } = await supabase
+      .from('materials')
+      .update({ stock_qty: safeQty })
+      .eq('id', materialId)
+      .select()
+      .single()
+    if (error) throw error
+
+    if (delta !== 0) {
+      const { data: mov } = await supabase
+        .from('stock_movements')
+        .insert({
+          material_id: materialId,
+          movement_type: 'ajuste',
+          quantity_delta: delta,
+          unit_cost_snapshot: Number(mat.cost_price),
+          notes: notes?.trim() || 'Ajuste manual de inventário'
+        })
+        .select()
+        .single()
+      if (mov) stockMovements.value.unshift(mov)
+    }
+
+    if (updated) {
+      const idx = materials.value.findIndex(m => m.id === materialId)
+      if (idx !== -1) {
+        materials.value[idx] = {
+          ...updated,
+          cost_price: Number(updated.cost_price ?? 0),
+          sale_price: Number(updated.sale_price ?? 0),
+          stock_qty: Number(updated.stock_qty ?? 0),
+          min_stock_qty: Number(updated.min_stock_qty ?? 0)
+        }
+      }
+    }
   }
 
   async function addProject(payload: {
@@ -257,6 +449,31 @@ export const useCraftStore = defineStore('craft', () => {
 
       const { error: matError } = await supabase.from('daily_log_materials').insert(itemsToInsert)
       if (matError) throw matError
+
+      for (const m of payload.materials_used) {
+        if (!m.material_id) continue
+        const catMat = materials.value.find(item => item.id === m.material_id)
+        const currentStock = Number(catMat?.stock_qty ?? 0)
+        const nextStock = currentStock - Number(m.quantity)
+
+        await supabase.from('materials').update({ stock_qty: nextStock }).eq('id', m.material_id)
+        if (catMat) catMat.stock_qty = nextStock
+
+        const { data: mov } = await supabase
+          .from('stock_movements')
+          .insert({
+            material_id: m.material_id,
+            project_id: payload.project_id,
+            daily_log_id: logRow.id,
+            movement_type: 'consumo_obra',
+            quantity_delta: -Number(m.quantity),
+            unit_cost_snapshot: catMat ? Number(catMat.cost_price) : 0,
+            notes: payload.tasks_description?.trim() || 'Consumo em diário de obra'
+          })
+          .select()
+          .single()
+        if (mov) stockMovements.value.unshift(mov)
+      }
     }
 
     if (logRow) {
@@ -265,6 +482,58 @@ export const useCraftStore = defineStore('craft', () => {
         materials_used: [...payload.materials_used]
       })
     }
+  }
+
+  async function updateDailyLog(
+    id: string,
+    payload: {
+      project_id: string
+      log_date: string
+      workers_count: number
+      hours_worked: number
+      hourly_rate_snapshot: number
+      tasks_description: string | null
+      notes: string | null
+    }
+  ) {
+    const { data, error } = await supabase
+      .from('daily_logs')
+      .update(payload)
+      .eq('id', id)
+      .select()
+      .single()
+
+    if (error) throw error
+    if (data) {
+      const idx = dailyLogs.value.findIndex(l => l.id === id)
+      if (idx !== -1) {
+        dailyLogs.value[idx] = {
+          ...dailyLogs.value[idx],
+          ...data
+        }
+      }
+    }
+  }
+
+  async function deleteDailyLog(id: string) {
+    const existing = dailyLogs.value.find(l => l.id === id)
+    if (existing?.materials_used?.length) {
+      for (const m of existing.materials_used) {
+        if (!m.material_id) continue
+        const catMat = materials.value.find(item => item.id === m.material_id)
+        if (!catMat) continue
+        const restored = Number(catMat.stock_qty || 0) + Number(m.quantity)
+        await supabase.from('materials').update({ stock_qty: restored }).eq('id', m.material_id)
+        catMat.stock_qty = restored
+      }
+    }
+
+    await supabase.from('stock_movements').delete().eq('daily_log_id', id)
+    stockMovements.value = stockMovements.value.filter(m => m.daily_log_id !== id)
+
+    const { error } = await supabase.from('daily_logs').delete().eq('id', id)
+    if (error) throw error
+    dailyLogs.value = dailyLogs.value.filter(l => l.id !== id)
   }
 
   async function addQuote(payload: {
@@ -330,110 +599,6 @@ export const useCraftStore = defineStore('craft', () => {
     })
   }
 
-  async function updateClient(
-    id: string,
-    payload: { name: string; phone?: string | null; address?: string | null; notes?: string | null }
-  ) {
-    const { data, error } = await supabase
-      .from('clients')
-      .update({
-        name: payload.name,
-        phone: payload.phone ?? null,
-        address: payload.address ?? null,
-        notes: payload.notes ?? null
-      })
-      .eq('id', id)
-      .select()
-      .single()
-  
-    if (error) throw error
-    if (data) {
-      const idx = clients.value.findIndex(c => c.id === id)
-      if (idx !== -1) clients.value[idx] = data
-    }
-  }
-  
-  async function deleteClient(id: string) {
-    const { error } = await supabase.from('clients').delete().eq('id', id)
-    if (error) throw error
-    clients.value = clients.value.filter(c => c.id !== id)
-  }
-  
-  async function updateProject(
-    id: string,
-    payload: {
-      name: string
-      location?: string | null
-      client_id: string | null
-      billing_type: ProjectBillingType
-      notes?: string | null
-    }
-  ) {
-    const { data, error } = await supabase
-      .from('projects')
-      .update({
-        name: payload.name,
-        location: payload.location ?? null,
-        client_id: payload.client_id,
-        billing_type: payload.billing_type,
-        notes: payload.notes ?? null
-      })
-      .eq('id', id)
-      .select()
-      .single()
-  
-    if (error) throw error
-    if (data) {
-      const idx = projects.value.findIndex(p => p.id === id)
-      if (idx !== -1) projects.value[idx] = data
-    }
-  }
-  
-  async function deleteProject(id: string) {
-    const { error } = await supabase.from('projects').delete().eq('id', id)
-    if (error) throw error
-    projects.value = projects.value.filter(p => p.id !== id)
-    dailyLogs.value = dailyLogs.value.filter(l => l.project_id !== id)
-  }
-  
-  async function updateDailyLog(
-    id: string,
-    payload: {
-      project_id: string
-      log_date: string
-      workers_count: number
-      hours_worked: number
-      hourly_rate_snapshot: number
-      tasks_description: string | null
-      notes: string | null
-    }
-  ) {
-    const { data, error } = await supabase
-      .from('daily_logs')
-      .update(payload)
-      .eq('id', id)
-      .select()
-      .single()
-  
-    if (error) throw error
-    if (data) {
-      const idx = dailyLogs.value.findIndex(l => l.id === id)
-      if (idx !== -1) {
-        dailyLogs.value[idx] = {
-          ...dailyLogs.value[idx],
-          ...data
-        }
-      }
-    }
-  }
-  
-  async function deleteDailyLog(id: string) {
-    await supabase.from('daily_log_materials').delete().eq('daily_log_id', id)
-    const { error } = await supabase.from('daily_logs').delete().eq('id', id)
-    if (error) throw error
-    dailyLogs.value = dailyLogs.value.filter(l => l.id !== id)
-  }
-  
   async function deleteQuote(id: string) {
     await supabase.from('quote_items').delete().eq('quote_id', id)
     const { error } = await supabase.from('quotes').delete().eq('id', id)
@@ -447,23 +612,24 @@ export const useCraftStore = defineStore('craft', () => {
     projects,
     dailyLogs,
     quotes,
+    stockMovements,
     loading,
     fetchAll,
     addClient,
+    updateClient,
+    deleteClient,
     addMaterial,
     updateMaterial,
     deleteMaterial,
+    restockMaterial,
+    setMaterialStock,
     addProject,
     updateProjectStatus,
     addDailyLog,
-    addQuote,
-    awardQuote,
-    updateClient,
-    deleteClient,
-    updateProject,
-    deleteProject,
     updateDailyLog,
     deleteDailyLog,
+    addQuote,
+    awardQuote,
     deleteQuote
   }
 })

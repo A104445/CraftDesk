@@ -6,6 +6,7 @@ import DailyLogView from '../views/DailyLogView.vue'
 import ProjectsView from '../views/ProjectsView.vue'
 import QuotesView from '../views/QuotesView.vue'
 import MaterialsView from '../views/MaterialsView.vue'
+import InventoryView from '../views/InventoryView.vue'
 import ClientsView from '../views/ClientsView.vue'
 import ReportsView from '../views/ReportsView.vue'
 
@@ -18,6 +19,7 @@ export const router = createRouter({
     { path: '/obras', name: 'projects', component: ProjectsView },
     { path: '/orcamentos', name: 'quotes', component: QuotesView },
     { path: '/materiais', name: 'materials', component: MaterialsView },
+    { path: '/inventario', name: 'inventory', component: InventoryView },
     { path: '/clientes', name: 'clients', component: ClientsView },
     { path: '/relatorios', name: 'reports', component: ReportsView }
   ]

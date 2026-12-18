@@ -4,6 +4,7 @@ import {
   ClipboardList,
   Users,
   Package,
+  Boxes,
   FileText,
   Hammer,
   BarChart3,
@@ -21,6 +22,7 @@ const navItems = [
   { name: 'Obras', path: '/obras', icon: Hammer },
   { name: 'Orçamentos', path: '/orcamentos', icon: FileText },
   { name: 'Materiais', path: '/materiais', icon: Package },
+  { name: 'Inventário', path: '/inventario', icon: Boxes },
   { name: 'Clientes', path: '/clientes', icon: Users },
   { name: 'Relatórios', path: '/relatorios', icon: BarChart3 }
 ]
@@ -34,7 +36,7 @@ async function handleLogout() {
 <template>
   <div class="min-h-screen bg-canvas text-charcoal flex flex-col md:flex-row">
     <!-- Sidebar Desktop em azul-petróleo escuro (#19404C) -->
-    <aside class="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 bg-[#19404C] text-white border-r border-[#122f38]">
+    <aside class="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 bg-[#19404C] text-white border-r border-[#122f38] print:hidden">
       <div class="h-16 flex items-center gap-2.5 px-6 border-b border-white/10">
         <span class="w-3 h-3 rounded-full bg-copper"></span>
         <span class="text-xl font-bold tracking-tight text-white">CraftDesk</span>
@@ -72,14 +74,14 @@ async function handleLogout() {
     </aside>
 
     <!-- Conteúdo Principal Claro -->
-    <main class="flex-1 md:pl-64 pb-20 md:pb-8">
+    <main class="flex-1 md:pl-64 print:pl-0 pb-20 md:pb-8">
       <div class="max-w-6xl mx-auto p-4 sm:p-6 text-charcoal">
         <slot />
       </div>
     </main>
 
     <!-- Navegação Inferior Mobile em azul-petróleo escuro (#19404C) -->
-    <nav class="md:hidden fixed bottom-0 inset-x-0 bg-[#19404C] border-t border-white/10 flex overflow-x-auto px-1 py-1.5 z-50 shadow-sm">
+    <nav class="md:hidden fixed bottom-0 inset-x-0 bg-[#19404C] border-t border-white/10 flex overflow-x-auto px-1 py-1.5 z-50 shadow-sm print:hidden">
       <router-link
         v-for="item in navItems"
         :key="item.path"
