@@ -190,7 +190,7 @@ async function readWorkbookFromFile(file: File): Promise<XLSX.WorkBook> {
     return XLSX.read(text, { type: 'string' })
   }
 
-  return XLSX.read(buffer, { type: 'array', codepage: 65001 })
+  return XLSX.read(buffer, { type: 'array' })
 }
 
 async function handleExcelFile(event: Event) {
@@ -200,7 +200,6 @@ async function handleExcelFile(event: Event) {
   if (!file) return
 
   try {
-    const buffer = await file.arrayBuffer()
     const workbook = await readWorkbookFromFile(file)
     const firstSheetName = workbook.SheetNames[0]
     if (!firstSheetName) {
